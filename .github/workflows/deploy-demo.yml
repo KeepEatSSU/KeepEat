@@ -15,7 +15,7 @@ concurrency:
 
 env:
   REMOTE_DIR: /home/opc/app
-  DEMO_DOMAIN: www.141.147.155.197.nip.io
+  DEMO_DOMAIN: dev-api.keep3at.cloud
 
 jobs:
   deploy:

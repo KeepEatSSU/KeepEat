@@ -76,6 +76,7 @@ sudo cat /var/backups/keepeat/<파일>.dump | kubectl -n keepeat exec -i postgre
 - DB 데이터와 백업이 모두 이 서버 디스크에 있습니다. 서버 디스크 장애에는 대비되지 않습니다.
 - DB 볼륨은 `Retain` 정책입니다. 볼륨을 지워도 `/var/lib/rancher/k3s/storage/`의 데이터는 남습니다.
 - 구글 로그인 경로(`/oauth2/authorization`, `/login/oauth2`)는 쿠키로 같은 파드에 고정합니다. 로그인 진행 상태가 파드 메모리에 있기 때문입니다. 로그인 도중 그 파드가 교체되면 로그인을 다시 시작해야 합니다.
+- 앱은 Traefik이 붙인 `X-Forwarded-*` 헤더만 믿습니다(`SERVER_FORWARD_HEADERS_STRATEGY=native`). 클라이언트가 보낸 `Forwarded` 헤더로는 IP를 바꿀 수 없습니다.
 - 요청 횟수 제한(`RequestRateLimiter`)은 파드별로 따로 셉니다.
 - `/swagger-ui`, `/v3/api-docs`, `/actuator/prometheus`는 외부에서 403입니다.
 - 마스터 데이터(`db/seed`)는 `local` 프로필에서만 들어갑니다. 운영 DB에는 따로 넣습니다.

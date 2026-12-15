@@ -99,6 +99,8 @@ spec:
               value: -XX:MaxRAMPercentage=60
             - name: MANAGEMENT_HEALTH_MAIL_ENABLED
               value: "false"
+            - name: SERVER_FORWARD_HEADERS_STRATEGY
+              value: native
           startupProbe:
             httpGet:
               path: /actuator/health/liveness

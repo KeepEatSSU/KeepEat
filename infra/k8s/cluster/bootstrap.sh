@@ -30,6 +30,12 @@ sudo chown "$(id -u):$(id -g)" "$HOME/.kube/config"
 chmod 600 "$HOME/.kube/config"
 export KUBECONFIG="$HOME/.kube/config"
 
+for _ in $(seq 1 60); do
+  if [ -n "$(kubectl get nodes -o name 2>/dev/null)" ]; then
+    break
+  fi
+  sleep 3
+done
 kubectl wait --for=condition=Ready node --all --timeout=180s
 kubectl apply -f "$HERE/traefik-config.yaml"
 

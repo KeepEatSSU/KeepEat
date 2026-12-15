@@ -30,8 +30,10 @@ dev는 `dev/`에서 다른 부분만 덮어씁니다.
 | 마스터 데이터 | 따로 넣음 | Flyway가 `db/seed`까지 적용 |
 
 `demo` 프로필의 DB 주소(`sslmode=require`)와 `forward-headers-strategy: none`은 이전 데모
-서버(외부 DB, Spring이 TLS 직접 종료) 기준입니다. dev 서버에서는 `dev/kustomization.yaml`의
-환경변수로 덮어씁니다. `SPRING_DATASOURCE_URL`의 `${DB_HOST}` 같은 표기는 Spring이 풉니다.
+서버(외부 DB, Spring이 TLS 직접 종료) 기준입니다. DB 주소는 `dev/kustomization.yaml`의
+환경변수로 덮어쓰고, 프록시 헤더 설정은 운영과 같은 값(`app/backend.yaml`의
+`SERVER_FORWARD_HEADERS_STRATEGY=native`)을 그대로 씁니다. `SPRING_DATASOURCE_URL`의
+`${DB_HOST}` 같은 표기는 Spring이 풉니다.
 
 ## 배포 흐름
 

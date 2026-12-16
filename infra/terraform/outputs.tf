@@ -1,26 +1,11 @@
 output "dev_public_ip" {
-  description = "dev 서버 공인 IP"
-  value       = oci_core_instance.dev.public_ip
+  description = "dev 서버 고정 IP"
+  value       = oci_core_public_ip.dev.ip_address
 }
 
 output "dev_ssh" {
   description = "dev 서버 접속 명령"
-  value       = "ssh ubuntu@${oci_core_instance.dev.public_ip}"
-}
-
-output "dev_temp_public_ip" {
-  description = "임시 dev 서버 공인 IP. 만들지 않았으면 null"
-  value       = one(oci_core_instance.dev_temp[*].public_ip)
-}
-
-output "dev_temp_ssh" {
-  description = "임시 dev 서버 접속 명령. 만들지 않았으면 null"
-  value       = one([for instance in oci_core_instance.dev_temp : "ssh ubuntu@${instance.public_ip}"])
-}
-
-output "dev_ip" {
-  description = "dev 고정 IP. 관리하지 않으면 null"
-  value       = one(oci_core_public_ip.dev[*].ip_address)
+  value       = "ssh ubuntu@${oci_core_public_ip.dev.ip_address}"
 }
 
 output "month_spend" {

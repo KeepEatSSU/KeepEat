@@ -26,21 +26,15 @@ mock_provider "oci" {
     }
   }
 
-  mock_data "oci_core_instances" {
-    defaults = {
-      instances = [{ id = "ocid1.instance.target" }]
-    }
-  }
-
   mock_data "oci_core_vnic_attachments" {
     defaults = {
-      vnic_attachments = [{ vnic_id = "ocid1.vnic.target" }]
+      vnic_attachments = [{ vnic_id = "ocid1.vnic.dev" }]
     }
   }
 
   mock_data "oci_core_private_ips" {
     defaults = {
-      private_ips = [{ id = "ocid1.privateip.target" }]
+      private_ips = [{ id = "ocid1.privateip.dev" }]
     }
   }
 
@@ -57,10 +51,6 @@ variables {
   fingerprint      = "00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff"
   private_key_path = "/dev/null"
   ssh_public_key   = "ssh-ed25519 AAAAtest test@example.com"
-
-  dev_temp_enabled        = false
-  dev_temp_ssh_public_key = null
-  dev_ip_instance_name    = null
 }
 
 run "defaults" {
@@ -102,171 +92,38 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(oci_core_instance.dev_temp) == 0
-    error_message = "임시 dev 서버는 켜지 않으면 만들지 않아야 한다."
-  }
-
-  assert {
-    condition     = length(oci_core_public_ip.dev) == 0
-    error_message = "서버 이름을 넣지 않으면 고정 IP를 관리하지 않아야 한다."
-  }
-
-  assert {
-    condition     = oci_core_instance.dev.create_vnic_details[0].assign_public_ip == "true"
-    error_message = "고정 IP를 붙이지 않는 서버는 임시 공인 IP를 받아야 한다."
-  }
-}
-
-run "temp_server" {
-  command = plan
-
-  variables {
-    dev_temp_enabled        = true
-    dev_temp_ssh_public_key = "ssh-rsa AAAAtemp temp@example.com"
-  }
-
-  assert {
-    condition     = length(oci_core_instance.dev_temp) == 1
-    error_message = "켜면 임시 dev 서버를 한 대 만들어야 한다."
-  }
-
-  assert {
-    condition     = oci_core_instance.dev_temp[0].shape == "VM.Standard.E2.1" && oci_core_instance.dev_temp[0].display_name == "keepeat-dev-e2"
-    error_message = "임시 dev 서버는 E2.1 사양에 이름이 keepeat-dev-e2 여야 한다."
-  }
-
-  assert {
-    condition     = oci_core_instance.dev_temp[0].metadata["ssh_authorized_keys"] == "ssh-rsa AAAAtemp temp@example.com"
-    error_message = "임시 dev 서버에는 전용 SSH 공개키가 등록돼야 한다."
-  }
-
-  assert {
-    condition     = oci_core_instance.dev_temp[0].create_vnic_details[0].subnet_id == "ocid1.subnet.test"
-    error_message = "임시 dev 서버도 기존 퍼블릭 서브넷에 들어가야 한다."
-  }
-
-  assert {
-    condition     = oci_core_instance.dev_temp[0].freeform_tags["lifetime"] == "temporary"
-    error_message = "임시 dev 서버에 lifetime 태그가 붙어야 한다."
-  }
-
-  assert {
-    condition     = oci_core_instance.dev.shape == "VM.Standard.A1.Flex"
-    error_message = "임시 서버를 켜도 ARM dev 서버 계획은 그대로여야 한다."
-  }
-}
-
-run "temp_server_without_key" {
-  command = plan
-
-  variables {
-    dev_temp_enabled = true
-  }
-
-  expect_failures = [oci_core_instance.dev_temp]
-}
-
-run "temp_server_missing_image" {
-  command = plan
-
-  variables {
-    dev_temp_enabled        = true
-    dev_temp_ssh_public_key = "ssh-rsa AAAAtemp temp@example.com"
-  }
-
-  override_data {
-    target = data.oci_core_images.ubuntu_x86
-    values = {
-      images = []
-    }
-  }
-
-  expect_failures = [oci_core_instance.dev_temp]
-}
-
-run "dev_ip_on_temp_server" {
-  command = plan
-
-  variables {
-    dev_temp_enabled        = true
-    dev_temp_ssh_public_key = "ssh-rsa AAAAtemp temp@example.com"
-    dev_ip_instance_name    = "keepeat-dev-e2"
-  }
-
-  assert {
-    condition     = length(oci_core_public_ip.dev) == 1 && oci_core_public_ip.dev[0].lifetime == "RESERVED" && oci_core_public_ip.dev[0].display_name == "keepeat-dev-ip"
-    error_message = "서버 이름을 넣으면 고정 IP keepeat-dev-ip 를 관리해야 한다."
-  }
-
-  assert {
-    condition     = oci_core_public_ip.dev[0].private_ip_id == "ocid1.privateip.target"
-    error_message = "고정 IP는 이름으로 찾은 서버의 사설 IP에 붙어야 한다."
-  }
-
-  assert {
-    condition     = oci_core_instance.dev_temp[0].create_vnic_details[0].assign_public_ip == "false"
-    error_message = "고정 IP를 받는 서버는 임시 공인 IP를 받지 않아야 한다."
-  }
-
-  assert {
-    condition     = oci_core_instance.dev.create_vnic_details[0].assign_public_ip == "true"
-    error_message = "고정 IP를 받지 않는 서버는 임시 공인 IP를 그대로 받아야 한다."
-  }
-}
-
-run "dev_ip_on_arm_server" {
-  command = plan
-
-  variables {
-    dev_temp_enabled        = true
-    dev_temp_ssh_public_key = "ssh-rsa AAAAtemp temp@example.com"
-    dev_ip_instance_name    = "keepeat-dev-k3s"
+    condition     = oci_core_instance.dev.display_name == "keepeat-dev"
+    error_message = "서버 이름은 keepeat-dev 여야 한다."
   }
 
   assert {
     condition     = oci_core_instance.dev.create_vnic_details[0].assign_public_ip == "false"
-    error_message = "고정 IP를 받는 ARM 서버는 임시 공인 IP를 받지 않아야 한다."
+    error_message = "고정 IP를 쓰므로 임시 공인 IP를 받지 않아야 한다."
   }
 
   assert {
-    condition     = oci_core_instance.dev_temp[0].create_vnic_details[0].assign_public_ip == "true"
-    error_message = "고정 IP를 내준 임시 서버는 임시 공인 IP를 받아야 한다."
+    condition     = oci_core_public_ip.dev.lifetime == "RESERVED" && oci_core_public_ip.dev.display_name == "keepeat-dev-ip"
+    error_message = "공인 IP는 고정 IP keepeat-dev-ip 여야 한다."
   }
 }
 
-run "dev_ip_on_unmanaged_server" {
-  command = plan
+run "dev_ip_attached_to_dev_server" {
+  command = apply
 
-  variables {
-    dev_ip_instance_name = "keepeat-dev"
+  assert {
+    condition     = data.oci_core_vnic_attachments.dev.instance_id == oci_core_instance.dev.id && data.oci_core_private_ips.dev.vnic_id == "ocid1.vnic.dev"
+    error_message = "고정 IP를 붙일 대상을 dev 서버에서 찾아야 한다."
   }
 
   assert {
-    condition     = oci_core_public_ip.dev[0].private_ip_id == "ocid1.privateip.target"
-    error_message = "Terraform이 만들지 않은 서버도 이름으로 찾아 고정 IP를 붙일 수 있어야 한다."
+    condition     = oci_core_public_ip.dev.private_ip_id == "ocid1.privateip.dev"
+    error_message = "고정 IP가 dev 서버의 사설 IP에 붙어야 한다."
   }
 
   assert {
-    condition     = oci_core_instance.dev.create_vnic_details[0].assign_public_ip == "true"
-    error_message = "다른 서버가 고정 IP를 받아도 ARM 서버 계획은 그대로여야 한다."
+    condition     = output.dev_ssh == "ssh ubuntu@${oci_core_public_ip.dev.ip_address}"
+    error_message = "접속 명령에는 고정 IP가 나와야 한다."
   }
-}
-
-run "dev_ip_target_missing" {
-  command = plan
-
-  variables {
-    dev_ip_instance_name = "no-such-server"
-  }
-
-  override_data {
-    target = data.oci_core_instances.dev_ip_target
-    values = {
-      instances = []
-    }
-  }
-
-  expect_failures = [oci_core_public_ip.dev]
 }
 
 run "size_and_fault_domain" {

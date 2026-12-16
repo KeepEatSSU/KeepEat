@@ -1,5 +1,5 @@
 locals {
-  dev_name  = "keepeat-dev-k3s"
+  dev_name  = "keepeat-dev"
   dev_shape = "VM.Standard.A1.Flex"
 }
 
@@ -52,7 +52,7 @@ resource "oci_core_instance" "dev" {
   create_vnic_details {
     subnet_id        = data.oci_core_subnets.public.subnets[0].id
     display_name     = local.dev_name
-    assign_public_ip = var.dev_ip_instance_name != local.dev_name
+    assign_public_ip = false
   }
 
   metadata = {
@@ -60,7 +60,8 @@ resource "oci_core_instance" "dev" {
   }
 
   lifecycle {
-    ignore_changes = [source_details[0].source_id]
+    prevent_destroy = true
+    ignore_changes  = [source_details[0].source_id, metadata]
 
     precondition {
       condition     = length(data.oci_core_vcns.keepeat.virtual_networks) == 1

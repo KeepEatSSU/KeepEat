@@ -16,6 +16,11 @@ spring:
         dialect: org.hibernate.dialect.PostgreSQLDialect
         format_sql: false
 
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 9
+
   sql:
     init:
       mode: never

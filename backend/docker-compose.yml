@@ -12,6 +12,13 @@ services:
     volumes:
       - keepeat-db-data:/var/lib/postgresql
 
+  redis:
+    image: redis:8-alpine
+    container_name: keepeat-redis
+    profiles: ["local"]
+    ports:
+      - "${REDIS_PORT:-6380}:6379"
+
   app:
     build: .
     container_name: keepeat-app

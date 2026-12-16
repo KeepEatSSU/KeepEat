@@ -4,9 +4,12 @@ import com.keepeat.backend.domain.common.exception.ErrorCode;
 import com.keepeat.backend.domain.common.exception.KeepEatException;
 import com.keepeat.backend.domain.common.exception.RateLimitExceededException;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -16,15 +19,34 @@ class RequestRateLimiterTest {
 
     // 고정 윈도우의 경계를 결정적으로 검증하기 위해 시계를 제어한다
     private static class FixedClockRateLimiter extends RequestRateLimiter {
-        private long now = 1_000L;
+        private final FixedClockCounter counter;
 
-        @Override
-        long currentTimeMillis() {
-            return now;
+        FixedClockRateLimiter() {
+            this(new FixedClockCounter());
+        }
+
+        private FixedClockRateLimiter(FixedClockCounter counter) {
+            super(counter);
+            this.counter = counter;
         }
 
         void advanceMillis(long millis) {
-            now += millis;
+            counter.now += millis;
+        }
+    }
+
+    private static class FixedClockCounter implements RateLimitCounter {
+        private final Map<String, Long> counts = new HashMap<>();
+        private final Map<String, Long> endsAt = new HashMap<>();
+        private long now = 1_000L;
+
+        @Override
+        public Window increment(String key, Duration window) {
+            if (now >= endsAt.getOrDefault(key, 0L)) {
+                counts.put(key, 0L);
+                endsAt.put(key, now + window.toMillis());
+            }
+            return new Window(counts.merge(key, 1L, Long::sum), endsAt.get(key) - now);
         }
     }
 
@@ -36,7 +58,7 @@ class RequestRateLimiterTest {
 
     @Test
     void rejectsRequestsOverTheLimit() {
-        RequestRateLimiter limiter = new RequestRateLimiter();
+        RequestRateLimiter limiter = new FixedClockRateLimiter();
         MockHttpServletRequest request = request();
 
         limiter.check(request, "login", "user@test.com", 2, Duration.ofMinutes(1));
@@ -133,6 +155,16 @@ class RequestRateLimiterTest {
 
         limiter.advanceMillis(60_000L);
         assertThatCode(() -> limiter.check(request, "login", "user@test.com", 2, Duration.ofMinutes(1)))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void allowsRequestsWhenTheCounterIsUnavailable() {
+        RequestRateLimiter limiter = new RequestRateLimiter((key, window) -> {
+            throw new RedisConnectionFailureException("connection refused");
+        });
+
+        assertThatCode(() -> limiter.check(request(), "login", "user@test.com", 2, Duration.ofMinutes(1)))
                 .doesNotThrowAnyException();
     }
 }

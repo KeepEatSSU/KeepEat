@@ -39,12 +39,12 @@ git switch dev
 | `application.yml` | DB 연결, OAuth, 메일, JWT, 외부 API, 로깅, Actuator 등 모든 환경의 공통 설정 |
 | `application-local.yml` / `local` | 로컬 개발용 설정. Flyway로 스키마와 마스터 데이터를 만든다. 활성 프로필을 지정하지 않으면 기본 적용 |
 | `application-prod.yml` / `prod` | 운영용 JPA, 메일 타임아웃, 보안 쿠키 설정만 공통 설정 위에 추가 |
-| `application-demo.yml` / `demo` | 데모 DB의 SSL 연결과 Swagger 인증 설정 추가 |
-| `application-tls.yml` / `tls` | Spring이 HTTPS를 직접 종료하는 데모 서버용 TLS 설정 |
+| `application-demo.yml` / `demo` | dev 서버용. Swagger 인증 설정 추가. DB의 SSL 연결과 프록시 헤더 설정은 이전 데모 서버 기준이라 dev 서버(K3s)에서는 환경변수로 덮어씀 |
+| `application-tls.yml` / `tls` | Spring이 HTTPS를 직접 종료하던 이전 데모 서버용 TLS 설정. 현재 배포에서는 쓰지 않음 |
 
 DB 설정은 프로필마다 별도 변수명을 사용하지 않습니다. 모든 환경에서
-`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`를 사용하며, 데모와 운영
-배포 워크플로가 각각 `DEMO_DB_*`, `PROD_DB_*` GitHub Secrets를 이 `DB_*` 이름으로
+`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`를 사용하며, dev와 운영
+배포 워크플로가 각각 `DEV_DB_*`, `PROD_DB_*` GitHub Secrets를 이 `DB_*` 이름으로
 매핑합니다.
 
 ### DB 마이그레이션 (Flyway)
@@ -56,6 +56,8 @@ DB 스키마는 Flyway 마이그레이션(`backend/src/main/resources/db/migrati
 | `prod`, `demo` | Flyway (`baseline-on-migrate`, `baseline-version: 1`) | `validate` |
 | `test` (CI) | Flyway가 빈 DB에 `V1`부터 적용 | `validate` |
 | `local` | Flyway가 `V1`부터 적용한 뒤 마스터 데이터(`db/seed/V1_1__master_data.sql`)를 넣음 | `validate` |
+
+dev 서버(K3s)는 `demo` 프로필에 `db/seed` 위치를 환경변수로 더해 `local`처럼 마스터 데이터까지 넣습니다.
 
 - 스키마 변경은 반드시 `V{n}__설명.sql`(예: `V2__add_user_profile_image.sql`) 새 파일로만 반영합니다.
   엔티티만 바꾸고 마이그레이션을 빠뜨리면 `validate`로 인해 CI 테스트와 서버 기동이 실패합니다.
@@ -152,24 +154,14 @@ curl --fail http://localhost:8080/actuator/health
 `backend/docker-compose.yml`의 두 서비스는 용도가 다릅니다.
 
 - `db`: 로컬 개발용이며 `local` Compose 프로필에서만 실행됩니다.
-- `app`: 배포 번들의 `app.jar`를 이미지로 만들고 `.env`를 컨테이너에 전달합니다.
-  `SPRING_PROFILES_ACTIVE`가 없으면 `prod`를 사용합니다.
+- `app`: `app.jar`를 이미지로 만들고 `.env`를 컨테이너에 전달합니다.
+  `SPRING_PROFILES_ACTIVE`가 없으면 `prod`를 사용합니다. 현재 배포 워크플로에서는 쓰지 않습니다.
 
-데모 배포(`dev` 브랜치)는 TLS 포트·볼륨을 추가하는 Compose 파일과 `demo,tls` 프로필을
-함께 사용합니다.
+dev 배포(`dev` 브랜치)와 운영 배포(`main` 브랜치)는 Compose를 쓰지 않습니다. 이미지를 GHCR에
+올리고 각 Oracle 서버의 K3s에서 파드를 하나씩 교체합니다. 구성, 롤백, 백업은
+[infra/k8s/README.md](infra/k8s/README.md)를 봅니다.
 
-```bash
-# 데모 배포 번들
-docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build app
-```
-
-위 명령은 GitHub Actions가 `app.jar`, Dockerfile, Compose 파일, `entrypoint.sh`를
-모아 둔 **배포 서버용 번들**을 기준으로 합니다. 소스만 클론한 로컬 환경에서 DB를
-실행하는 명령과 혼동하지 마세요.
-
-운영 배포(`main` 브랜치)는 Compose를 쓰지 않습니다. 이미지를 GHCR에 올리고 Oracle 서버의
-K3s에서 파드를 하나씩 교체합니다. 구성, 롤백, 백업은 [infra/k8s/README.md](infra/k8s/README.md)를
-봅니다.
+`docker-compose.demo.yml`과 `tls` 프로필은 Compose로 배포하던 이전 데모 서버에서 쓰던 파일입니다.
 
 ## 8. 브랜치 규칙 및 협업 가이드
 

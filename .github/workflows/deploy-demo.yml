@@ -6,36 +6,36 @@ on:
       - dev
     paths:
       - 'backend/**'
+      - 'infra/k8s/**'
       - '.github/workflows/deploy-demo.yml'
   workflow_dispatch:
+    inputs:
+      image_tag:
+        description: '다시 배포할 이미지 태그 (예: sha-1a2b3c4). 비우면 현재 커밋을 빌드해 배포'
+        required: false
+        type: string
 
 concurrency:
   group: deploy-demo-oracle
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 env:
-  REMOTE_DIR: /home/opc/app
+  IMAGE_REPO: ghcr.io/keepeatssu/keepeat-backend
   DEMO_DOMAIN: dev-api.keep3at.cloud
 
 jobs:
-  deploy:
-    name: Build jar, ship to Oracle, restart demo
+  image:
+    name: Test, build image, push to GHCR
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.image_tag == '' }}
     runs-on: ubuntu-latest
-
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_DB: keepeat_test
-          POSTGRES_USER: keepeat
-          POSTGRES_PASSWORD: keepeat
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U keepeat -d keepeat_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
 
     defaults:
       run:
@@ -56,49 +56,100 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Run tests (deploy gate)
-        run: ./gradlew test --no-daemon
+      - name: Run tests and build bootJar (deploy gate)
+        run: ./gradlew test bootJar --no-daemon
 
-      - name: Build bootJar
-        run: ./gradlew clean bootJar --no-daemon -x test
-
-      - name: Rename jar to app.jar
+      - name: Stage image context
         run: |
           set -e
-          cd build/libs
-          jar_file=$(find . -maxdepth 1 -name '*.jar' ! -name '*-plain.jar' -print -quit)
+          jar_file=$(find build/libs -maxdepth 1 -name '*.jar' ! -name '*-plain.jar' -print -quit)
           test -n "$jar_file"
-          mv "$jar_file" app.jar
+          mkdir -p ../image-context
+          cp "$jar_file" ../image-context/app.jar
+          cp Dockerfile entrypoint.sh ../image-context/
 
-      - name: Stage deploy bundle
+      - name: Resolve image tag
+        id: tag
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v7
+        with:
+          context: image-context
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE_REPO }}:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Roll out on K3s
+    needs: image
+    if: ${{ !cancelled() && (needs.image.result == 'success' || needs.image.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_TAG: ${{ inputs.image_tag || needs.image.outputs.tag }}
+      DEV_HOST: ${{ secrets.DEV_HOST }}
+      DEV_SSH_USER: ${{ secrets.DEV_SSH_USER }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check image tag and manifests
         run: |
           set -e
-          mkdir -p ../deploy-bundle
-          cp build/libs/app.jar ../deploy-bundle/app.jar
-          cp Dockerfile ../deploy-bundle/Dockerfile
-          cp docker-compose.yml ../deploy-bundle/docker-compose.yml
-          cp docker-compose.demo.yml ../deploy-bundle/docker-compose.demo.yml
-          cp entrypoint.sh ../deploy-bundle/entrypoint.sh
-          chmod +x ../deploy-bundle/entrypoint.sh
+          [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]
+          kubectl kustomize infra/k8s/dev > /dev/null
+          bash -n infra/k8s/deploy.sh
 
-      - name: Copy bundle to Oracle via SCP
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.DEMO_HOST }}
-          username: ${{ secrets.DEMO_SSH_USER }}
-          key: ${{ secrets.DEMO_SSH_KEY }}
-          source: "deploy-bundle/*"
-          target: ${{ env.REMOTE_DIR }}
-          strip_components: 1
-
-      - name: Write demo .env and restart container
-        uses: appleboy/ssh-action@v1.0.3
+      - name: Set up SSH
         env:
-          DB_HOST: ${{ secrets.DEMO_DB_HOST }}
-          DB_PORT: ${{ secrets.DEMO_DB_PORT }}
-          DB_NAME: ${{ secrets.DEMO_DB_NAME }}
-          DB_USER: ${{ secrets.DEMO_DB_USER }}
-          DB_PASSWORD: ${{ secrets.DEMO_DB_PASSWORD }}
+          SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEV_SSH_KNOWN_HOSTS }}
+        run: |
+          set -e
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host dev
+            HostName $DEV_HOST
+            User $DEV_SSH_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+
+      - name: Write env files
+        env:
+          DB_NAME: ${{ secrets.DEV_DB_NAME }}
+          DB_USER: ${{ secrets.DEV_DB_USER }}
+          DB_PASSWORD: ${{ secrets.DEV_DB_PASSWORD }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
@@ -106,113 +157,45 @@ jobs:
           JWT_SECRET_KEY: ${{ secrets.DEMO_JWT_SECRET_KEY }}
           MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
           MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
-          FIREBASE_KEY_BASE64: ${{ secrets.FIREBASE_KEY_BASE64 }}
           OAUTH2_REDIRECT_URI: ${{ secrets.DEMO_OAUTH2_REDIRECT_URI }}
           SWAGGER_USERNAME: ${{ secrets.DEMO_SWAGGER_USERNAME }}
           SWAGGER_PASSWORD: ${{ secrets.DEMO_SWAGGER_PASSWORD }}
-        with:
-          host: ${{ secrets.DEMO_HOST }}
-          username: ${{ secrets.DEMO_SSH_USER }}
-          key: ${{ secrets.DEMO_SSH_KEY }}
-          envs: DB_HOST,DB_PORT,DB_NAME,DB_USER,DB_PASSWORD,OPENAI_API_KEY,GEMINI_API_KEY,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,JWT_SECRET_KEY,MAIL_USERNAME,MAIL_PASSWORD,FIREBASE_KEY_BASE64,OAUTH2_REDIRECT_URI,SWAGGER_USERNAME,SWAGGER_PASSWORD,DEMO_DOMAIN
-          script: |
-            set -e
-            cd /home/opc/app
-
-            sudo firewall-cmd --permanent --add-service=http
-            sudo firewall-cmd --permanent --add-service=https
-            sudo firewall-cmd --reload
-
-            sudo mkdir -p /home/opc/letsencrypt
-
-            if ! sudo test -f "/home/opc/letsencrypt/live/${DEMO_DOMAIN}/fullchain.pem"; then
-              echo "Issuing the initial TLS certificate for ${DEMO_DOMAIN}..."
-              docker stop keepeat-app >/dev/null 2>&1 || true
-              if ! docker run --rm --network host \
-                --memory=192m \
-                --memory-swap=384m \
-                -v /home/opc/letsencrypt:/etc/letsencrypt:z \
-                certbot/certbot:latest certonly \
-                --standalone \
-                --preferred-challenges http \
-                --non-interactive \
-                --agree-tos \
-                --email "${MAIL_USERNAME}" \
-                --domain "${DEMO_DOMAIN}"; then
-                docker start keepeat-app >/dev/null 2>&1 || true
-                exit 1
-              fi
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          umask 077
+          mkdir -p release
+          for name in DB_NAME DB_USER DB_PASSWORD OPENAI_API_KEY GEMINI_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET JWT_SECRET_KEY MAIL_USERNAME MAIL_PASSWORD OAUTH2_REDIRECT_URI SWAGGER_USERNAME SWAGGER_PASSWORD; do
+            value="${!name}"
+            if [ -z "$value" ] || [ "$value" != "${value//$'\n'/}" ]; then
+              echo "$name 값이 비어 있거나 여러 줄입니다"
+              exit 1
             fi
+            printf '%s=%s\n' "$name" "$value" >> release/backend.env
+          done
+          printf 'POSTGRES_DB=%s\nPOSTGRES_USER=%s\nPOSTGRES_PASSWORD=%s\n' "$DB_NAME" "$DB_USER" "$DB_PASSWORD" > release/db.env
+          printf 'OVERLAY=dev\nROLLOUT_TIMEOUT=600s\nIMAGE_REPO=%q\nIMAGE_TAG=%q\nREGISTRY_USER=%q\nREGISTRY_TOKEN=%q\n' "$IMAGE_REPO" "$IMAGE_TAG" "$REGISTRY_USER" "$REGISTRY_TOKEN" > release/deploy.env
 
-            umask 077
-            cat > .env <<ENVEOF
-            SPRING_PROFILES_ACTIVE=demo,tls
-            DB_HOST=${DB_HOST}
-            DB_PORT=${DB_PORT}
-            DB_NAME=${DB_NAME}
-            DB_USER=${DB_USER}
-            DB_PASSWORD=${DB_PASSWORD}
-            OPENAI_API_KEY=${OPENAI_API_KEY}
-            GEMINI_API_KEY=${GEMINI_API_KEY}
-            GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
-            GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
-            JWT_SECRET_KEY=${JWT_SECRET_KEY}
-            MAIL_USERNAME=${MAIL_USERNAME}
-            MAIL_PASSWORD=${MAIL_PASSWORD}
-            FIREBASE_KEY_BASE64=${FIREBASE_KEY_BASE64}
-            OAUTH2_REDIRECT_URI=${OAUTH2_REDIRECT_URI}
-            SWAGGER_USERNAME=${SWAGGER_USERNAME}
-            SWAGGER_PASSWORD=${SWAGGER_PASSWORD}
-            JAVA_OPTS=-Xms128m -Xmx384m -XX:+UseSerialGC
-            SERVER_PORT=8443
-            TLS_CERTIFICATE_PATH=file:/etc/letsencrypt/live/${DEMO_DOMAIN}/fullchain.pem
-            TLS_PRIVATE_KEY_PATH=file:/etc/letsencrypt/live/${DEMO_DOMAIN}/privkey.pem
-            HEALTHCHECK_URL=https://localhost:8443/actuator/health
-            ENVEOF
-            chmod 600 .env
+      - name: Send manifests and env files
+        run: |
+          set -e
+          ssh dev 'install -d -m 755 keepeat-k8s && install -d -m 700 keepeat-k8s/release'
+          rsync -az --delete --exclude release infra/k8s/ dev:keepeat-k8s/
+          rsync -az release/ dev:keepeat-k8s/release/
+          rm -rf release
 
-            chmod +x entrypoint.sh
-            docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build app
-            docker image prune -f
+      - name: Roll out
+        run: ssh dev keepeat-k8s/deploy.sh
 
-            sudo tee /etc/systemd/system/keepeat-certbot-renew.service >/dev/null <<UNITEOF
-            [Unit]
-            Description=Renew KeepEat demo TLS certificate
-            Requires=docker.service
-            After=docker.service network-online.target
-
-            [Service]
-            Type=oneshot
-            ExecStart=/usr/bin/docker run --rm --network host --memory=192m --memory-swap=384m -v /home/opc/letsencrypt:/etc/letsencrypt:z certbot/certbot:latest renew --standalone --quiet
-            UNITEOF
-
-            sudo tee /etc/systemd/system/keepeat-certbot-renew.timer >/dev/null <<UNITEOF
-            [Unit]
-            Description=Check KeepEat demo TLS certificate renewal twice daily
-
-            [Timer]
-            OnCalendar=*-*-* 03,15:17:00
-            RandomizedDelaySec=3600
-            Persistent=true
-
-            [Install]
-            WantedBy=timers.target
-            UNITEOF
-
-            sudo systemctl daemon-reload
-            sudo systemctl enable --now keepeat-certbot-renew.timer
-
-            echo "Waiting for /actuator/health to report UP..."
-            for i in $(seq 1 36); do
-              if curl -fkSs https://localhost/actuator/health 2>/dev/null | grep -q '"status":"UP"'; then
-                echo "Demo health check passed (attempt $i)"
-                sudo firewall-cmd --permanent --remove-port=8080/tcp || true
-                sudo firewall-cmd --reload
-                exit 0
-              fi
-              sleep 5
-            done
-
-            echo "Demo health check failed after 180s"
-            docker compose -f docker-compose.yml -f docker-compose.demo.yml logs app --tail=200
-            exit 1
+      - name: Verify public endpoint
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS -m 10 "https://${DEMO_DOMAIN}/actuator/health/readiness" | grep -q '"status":"UP"'; then
+              echo "Demo health check passed (attempt $i)"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Demo health check failed after 300s"
+          exit 1

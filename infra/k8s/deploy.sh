@@ -12,12 +12,18 @@ fi
 
 : "${IMAGE_TAG:?IMAGE_TAG is required}"
 IMAGE_REPO="${IMAGE_REPO:-ghcr.io/keepeatssu/keepeat-backend}"
+OVERLAY="${OVERLAY:-app}"
 NAMESPACE="${NAMESPACE:-keepeat}"
 ROLLOUT_TIMEOUT="${ROLLOUT_TIMEOUT:-420s}"
 APP_LABEL="app.kubernetes.io/name=keepeat-backend"
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
 
 image="${IMAGE_REPO}:${IMAGE_TAG}"
+
+if [ ! -f "${OVERLAY}/kustomization.yaml" ]; then
+  echo "${OVERLAY} 구성이 없습니다" >&2
+  exit 1
+fi
 
 for env_file in release/backend.env release/db.env; do
   if [ ! -s "$env_file" ]; then
@@ -37,7 +43,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: ${NAMESPACE}
 resources:
-  - ../app
+  - ../${OVERLAY}
 images:
   - name: ghcr.io/keepeatssu/keepeat-backend
     newName: ${IMAGE_REPO}
@@ -61,7 +67,7 @@ patches:
         value: "${env_checksum}"
 EOF
 
-echo "배포 시작: ${image}"
+echo "배포 시작: ${image} (${OVERLAY})"
 kubectl apply -k release
 kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout=300s
 

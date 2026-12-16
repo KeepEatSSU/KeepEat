@@ -36,6 +36,7 @@ import java.util.concurrent.Future;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -170,9 +171,7 @@ class RequestRateLimiterIntegrationTest {
     @Test
     @DisplayName("같은 이메일로 11번째 로그인하면 429와 Retry-After로 응답한다")
     void eleventhLoginIsRejectedWithRetryAfter() throws Exception {
-        MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
-                .apply(SecurityMockMvcConfigurers.springSecurity())
-                .build();
+        MockMvc mockMvc = mockMvc();
         String email = UUID.randomUUID() + "@test.com";
 
         for (int i = 0; i < 10; i++) {
@@ -185,6 +184,33 @@ class RequestRateLimiterIntegrationTest {
                 .andExpect(jsonPath("$.code").value("RATE_LIMIT_EXCEEDED"))
                 .andReturn().getResponse().getHeader(HttpHeaders.RETRY_AFTER);
         assertThat(Long.parseLong(retryAfter)).isBetween(840L, 900L);
+    }
+
+    @Test
+    @DisplayName("Redis가 멈춘 동안에는 로그인을 제한 없이 처리하고 Redis가 돌아오면 다시 제한한다")
+    void loginIsNotLimitedWhileRedisIsDown() throws Exception {
+        MockMvc mockMvc = mockMvc();
+        String email = UUID.randomUUID() + "@test.com";
+        for (int i = 0; i < 10; i++) {
+            login(mockMvc, email).andExpect(status().isUnauthorized());
+        }
+        login(mockMvc, email).andExpect(status().isTooManyRequests());
+
+        redis.getDockerClient().pauseContainerCmd(redis.getContainerId()).exec();
+        try {
+            assertTimeout(Duration.ofSeconds(5),
+                    () -> login(mockMvc, email).andExpect(status().isUnauthorized()));
+        } finally {
+            redis.getDockerClient().unpauseContainerCmd(redis.getContainerId()).exec();
+        }
+
+        login(mockMvc, email).andExpect(status().isTooManyRequests());
+    }
+
+    private MockMvc mockMvc() {
+        return MockMvcBuilders.webAppContextSetup(context)
+                .apply(SecurityMockMvcConfigurers.springSecurity())
+                .build();
     }
 
     private RequestRateLimiter pod() {

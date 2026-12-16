@@ -155,13 +155,10 @@ curl --fail http://localhost:8080/actuator/health
 - `app`: 배포 번들의 `app.jar`를 이미지로 만들고 `.env`를 컨테이너에 전달합니다.
   `SPRING_PROFILES_ACTIVE`가 없으면 `prod`를 사용합니다.
 
-운영 배포는 서버에서 다음 명령을 사용하고, 데모 배포는 TLS 포트·볼륨을 추가하는
-Compose 파일과 `demo,tls` 프로필을 함께 사용합니다.
+데모 배포(`dev` 브랜치)는 TLS 포트·볼륨을 추가하는 Compose 파일과 `demo,tls` 프로필을
+함께 사용합니다.
 
 ```bash
-# 운영 배포 번들
-docker compose up -d --build app
-
 # 데모 배포 번들
 docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build app
 ```
@@ -169,6 +166,10 @@ docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build ap
 위 명령은 GitHub Actions가 `app.jar`, Dockerfile, Compose 파일, `entrypoint.sh`를
 모아 둔 **배포 서버용 번들**을 기준으로 합니다. 소스만 클론한 로컬 환경에서 DB를
 실행하는 명령과 혼동하지 마세요.
+
+운영 배포(`main` 브랜치)는 Compose를 쓰지 않습니다. 이미지를 GHCR에 올리고 Oracle 서버의
+K3s에서 파드를 하나씩 교체합니다. 구성, 롤백, 백업은 [infra/k8s/README.md](infra/k8s/README.md)를
+봅니다.
 
 ## 8. 브랜치 규칙 및 협업 가이드
 

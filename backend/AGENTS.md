@@ -3,13 +3,13 @@
 이 문서는 `backend/` 기준이다. 명령어는 이 디렉터리에서 실행한다.
 
 ## 스택
-- Spring Boot 4 · Java 21 · Gradle · PostgreSQL 18 · JPA · Flyway
+- Spring Boot 4 · Java 21 · Gradle · PostgreSQL 18 · JPA · Flyway · Redis 8(요청 횟수 제한)
 - 인증: JWT + Google OAuth2 · AI: Spring AI `ChatClient`(OpenAI, Google GenAI) · 푸시: Expo
 
 ## 명령어
 - 빌드와 테스트: `./gradlew build`
 - 테스트만: `./gradlew test`
-  - Docker만 실행 중이면 된다. 테스트 DB(postgres:18)는 Testcontainers가 자동으로 띄우고 끝나면 정리한다
+  - Docker만 실행 중이면 된다. 테스트 DB(postgres:18)와 Redis(redis:8-alpine)는 Testcontainers가 자동으로 띄우고 끝나면 정리한다
 
 ## 프로필
 | 프로필 | 스키마 | 비고 |

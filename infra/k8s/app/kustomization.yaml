@@ -5,6 +5,7 @@ resources:
   - namespace.yaml
   - storage-class.yaml
   - postgres.yaml
+  - redis.yaml
   - backend.yaml
   - ingress.yaml
   - db-backup.yaml

@@ -4,7 +4,7 @@
 
 ## 1. 필수 사전 설치
 * Git
-* Docker Desktop (로컬 DB 실행용)
+* Docker Desktop (로컬 DB·Redis 실행용)
 * IntelliJ IDEA
 
 ## 2. 프로젝트 클론 및 브랜치 설정
@@ -47,6 +47,9 @@ DB 설정은 프로필마다 별도 변수명을 사용하지 않습니다. 모�
 배포 워크플로가 각각 `DEV_DB_*`, `PROD_DB_*` GitHub Secrets를 이 `DB_*` 이름으로
 매핑합니다.
 
+Redis는 요청 횟수 제한에 쓰고, 주소는 `REDIS_HOST`, `REDIS_PORT`로 정합니다. K3s 배포에서는
+`infra/k8s/app/backend.yaml`에 적혀 있어 GitHub Secrets가 필요 없습니다.
+
 ### DB 마이그레이션 (Flyway)
 
 DB 스키마는 Flyway 마이그레이션(`backend/src/main/resources/db/migration`)으로 관리합니다.
@@ -70,7 +73,7 @@ dev 서버(K3s)는 `demo` 프로필에 `db/seed` 위치를 환경변수로 더�
   `V1__init.sql`과 대조해 차이가 없음을 확인합니다. 어긋나 있으면 `validate`에서 기동이 실패하므로
   먼저 보정 마이그레이션을 준비합니다.
 
-## 5. 로컬 환경변수와 PostgreSQL 실행
+## 5. 로컬 환경변수와 PostgreSQL·Redis 실행
 
 보안을 위해 실제 `.env`는 저장소에 포함하지 않습니다. 저장소 루트에서 다음과 같이
 예제 파일을 복사한 뒤, 비어 있는 값을 로컬 개발용 값으로 채웁니다.
@@ -85,18 +88,19 @@ cp .env.example .env
 `DB_PORT=5433`을 유지하면 됩니다. `DB_NAME`, `DB_USER`, `DB_PASSWORD`는
 PostgreSQL 컨테이너 생성 값과 Spring의 접속 값에 동일하게 전달됩니다.
 
-로컬 DB 서비스에는 Compose의 `local` 프로필이 지정되어 있으므로 서비스 이름까지
+로컬 DB와 Redis 서비스에는 Compose의 `local` 프로필이 지정되어 있으므로 서비스 이름까지
 명시해 실행합니다.
 
 ```bash
 docker compose --env-file .env --profile local config --quiet
-docker compose --env-file .env --profile local up -d db
+docker compose --env-file .env --profile local up -d db redis
 docker compose --env-file .env --profile local ps
 ```
 
 정상적으로 실행되면 PostgreSQL은 `localhost:${DB_PORT}`(예제 기본값 `5433`)에서
-접속할 수 있습니다. 종료할 때는 아래 명령을 사용합니다. 데이터는
-`keepeat-db-data` 볼륨에 유지됩니다.
+접속할 수 있습니다. Redis는 `localhost:${REDIS_PORT}`(예제 기본값 `6380`)입니다. Redis를
+띄우지 않아도 앱은 실행되지만 요청 횟수 제한이 적용되지 않습니다. 종료할 때는 아래 명령을
+사용합니다. DB 데이터는 `keepeat-db-data` 볼륨에 유지됩니다.
 
 ```bash
 docker compose --env-file .env --profile local down
@@ -108,11 +112,11 @@ docker compose --env-file .env --profile local down
 
 ```bash
 docker compose --env-file .env --profile local down -v
-docker compose --env-file .env --profile local up -d db
+docker compose --env-file .env --profile local up -d db redis
 ```
 
 프로필 없이 `docker compose up -d`를 실행하면 로컬 DB가 아니라 배포용 `app`
-서비스가 선택됩니다. 로컬 개발에서는 위와 같이 `--profile local ... db`를 사용하세요.
+서비스가 선택됩니다. 로컬 개발에서는 위와 같이 `--profile local ... db redis`를 사용하세요.
 
 ## 6. 애플리케이션 실행
 
@@ -151,9 +155,9 @@ curl --fail http://localhost:8080/actuator/health
 
 ## 7. 배포용 Compose와 프로필
 
-`backend/docker-compose.yml`의 두 서비스는 용도가 다릅니다.
+`backend/docker-compose.yml`의 서비스는 용도가 다릅니다.
 
-- `db`: 로컬 개발용이며 `local` Compose 프로필에서만 실행됩니다.
+- `db`, `redis`: 로컬 개발용이며 `local` Compose 프로필에서만 실행됩니다.
 - `app`: `app.jar`를 이미지로 만들고 `.env`를 컨테이너에 전달합니다.
   `SPRING_PROFILES_ACTIVE`가 없으면 `prod`를 사용합니다. 현재 배포 워크플로에서는 쓰지 않습니다.
 

@@ -13,6 +13,7 @@ dev는 `dev/`에서 다른 부분만 덮어씁니다.
 | `cluster/cluster-issuer.yaml` | Let's Encrypt 인증서 발급자 |
 | `app/backend.yaml` | 앱 Deployment(롤링 교체), Service, HPA(2~4개, CPU 70%) |
 | `app/postgres.yaml` | PostgreSQL 18 StatefulSet, 디스크 10Gi |
+| `app/redis.yaml` | Redis 8 Deployment(파드 1개, 디스크 저장 없음). 요청 횟수 제한에 사용. 앱 파드만 접속 가능 |
 | `app/ingress.yaml` | HTTPS 인그레스, HTTP→HTTPS 전환, 외부 차단 경로 |
 | `app/db-backup.yaml` | 매일 03:30(KST) DB 백업 CronJob |
 | `dev/kustomization.yaml` | dev 서버에서 달라지는 부분 |
@@ -75,6 +76,7 @@ kubectl -n keepeat get pods,hpa
 kubectl -n keepeat logs deploy/keepeat-backend -f
 kubectl -n keepeat rollout history deployment/keepeat-backend
 kubectl top pods -n keepeat
+kubectl -n keepeat exec deploy/redis -- redis-cli --scan --pattern 'rate-limit:*'
 ```
 
 ## DB 백업과 복구
@@ -103,7 +105,8 @@ sudo cat /var/backups/keepeat/<파일>.dump | kubectl -n keepeat exec -i postgre
 - DB 볼륨은 `Retain` 정책입니다. 볼륨을 지워도 `/var/lib/rancher/k3s/storage/`의 데이터는 남습니다.
 - 구글 로그인 경로(`/oauth2/authorization`, `/login/oauth2`)는 쿠키로 같은 파드에 고정합니다. 로그인 진행 상태가 파드 메모리에 있기 때문입니다. 로그인 도중 그 파드가 교체되면 로그인을 다시 시작해야 합니다.
 - 앱은 Traefik이 붙인 `X-Forwarded-*` 헤더만 믿습니다(`SERVER_FORWARD_HEADERS_STRATEGY=native`). 클라이언트가 보낸 `Forwarded` 헤더로는 IP를 바꿀 수 없습니다.
-- 요청 횟수 제한(`RequestRateLimiter`)은 파드별로 따로 셉니다.
+- 요청 횟수 제한(`RequestRateLimiter`)은 Redis에서 모든 파드를 합쳐 셉니다. Redis 파드가 다시 뜨면 0부터 다시 세고, Redis에 연결할 수 없는 동안에는 제한 없이 통과합니다.
+- `app/backend.yaml`의 `REDIS_PORT`는 지우지 않습니다. Kubernetes가 `redis` Service를 보고 `REDIS_PORT=tcp://...`를 자동으로 넣는데, 그 값이 쓰이면 앱이 뜨지 않습니다.
 - 운영에서 `/swagger-ui`, `/v3/api-docs`, `/actuator/prometheus`는 외부에서 403입니다. dev는 `/actuator/prometheus`만 막습니다.
 - 마스터 데이터(`db/seed`)는 `local` 프로필과 dev 서버에서만 들어갑니다. 운영 DB에는 따로 넣습니다.
 - 이미지는 배포 때 워크플로 토큰으로 서버에 미리 받아 둡니다. 서버가 GHCR에서 직접 받게 하려면 패키지를 공개로 바꿉니다.

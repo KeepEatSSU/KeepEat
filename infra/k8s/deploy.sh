@@ -70,6 +70,7 @@ EOF
 echo "배포 시작: ${image} (${OVERLAY})"
 kubectl apply -k release
 kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout=300s
+kubectl -n "$NAMESPACE" rollout status deployment/redis --timeout=300s
 
 if ! kubectl -n "$NAMESPACE" rollout status deployment/keepeat-backend --timeout="$ROLLOUT_TIMEOUT"; then
   echo "새 버전이 준비되지 않았습니다. 이전 버전으로 되돌립니다" >&2

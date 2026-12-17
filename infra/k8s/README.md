@@ -28,7 +28,6 @@ dev는 `dev/`에서 다른 부분만 덮어씁니다.
 | Spring 프로필 | `prod` | `demo` |
 | 파드 수(HPA) | 2~4 | 2~3 |
 | Swagger | 외부에서 403 | 외부 공개(Basic 인증) |
-| 마스터 데이터 | 따로 넣음 | Flyway가 `db/seed`까지 적용 |
 
 `demo` 프로필의 DB 주소(`sslmode=require`)와 `forward-headers-strategy: none`은 이전 데모
 서버(외부 DB, Spring이 TLS 직접 종료) 기준입니다. DB 주소는 `dev/kustomization.yaml`의
@@ -108,5 +107,5 @@ sudo cat /var/backups/keepeat/<파일>.dump | kubectl -n keepeat exec -i postgre
 - 요청 횟수 제한(`RequestRateLimiter`)은 Redis에서 모든 파드를 합쳐 셉니다. Redis 파드가 다시 뜨면 0부터 다시 세고, Redis에 연결할 수 없는 동안에는 제한 없이 통과합니다.
 - `app/backend.yaml`의 `REDIS_PORT`는 지우지 않습니다. Kubernetes가 `redis` Service를 보고 `REDIS_PORT=tcp://...`를 자동으로 넣는데, 그 값이 쓰이면 앱이 뜨지 않습니다.
 - 운영에서 `/swagger-ui`, `/v3/api-docs`, `/actuator/prometheus`는 외부에서 403입니다. dev는 `/actuator/prometheus`만 막습니다.
-- 마스터 데이터(`db/seed`)는 `local` 프로필과 dev 서버에서만 들어갑니다. 운영 DB에는 따로 넣습니다.
+- 마스터 데이터(`db/seed`)는 운영과 dev 모두 Flyway가 빈 DB에 한 번 넣습니다(`app/backend.yaml`의 `SPRING_FLYWAY_LOCATIONS`).
 - 이미지는 배포 때 워크플로 토큰으로 서버에 미리 받아 둡니다. 서버가 GHCR에서 직접 받게 하려면 패키지를 공개로 바꿉니다.

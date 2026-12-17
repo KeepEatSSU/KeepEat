@@ -91,6 +91,10 @@ spec:
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: prod
+            - name: SPRING_FLYWAY_LOCATIONS
+              value: classpath:db/migration,classpath:db/seed
+            - name: SPRING_FLYWAY_GROUP
+              value: "true"
             - name: DB_HOST
               value: postgres
             - name: DB_PORT

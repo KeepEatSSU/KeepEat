@@ -60,7 +60,7 @@ DB 스키마는 Flyway 마이그레이션(`backend/src/main/resources/db/migrati
 | `test` (CI) | Flyway가 빈 DB에 `V1`부터 적용 | `validate` |
 | `local` | Flyway가 `V1`부터 적용한 뒤 마스터 데이터(`db/seed/V1_1__master_data.sql`)를 넣음 | `validate` |
 
-dev 서버(K3s)는 `demo` 프로필에 `db/seed` 위치를 환경변수로 더해 `local`처럼 마스터 데이터까지 넣습니다.
+운영과 dev 서버(K3s)는 `db/seed` 위치를 환경변수로 더해 `local`처럼 마스터 데이터까지 넣습니다.
 
 - 스키마 변경은 반드시 `V{n}__설명.sql`(예: `V2__add_user_profile_image.sql`) 새 파일로만 반영합니다.
   엔티티만 바꾸고 마이그레이션을 빠뜨리면 `validate`로 인해 CI 테스트와 서버 기동이 실패합니다.

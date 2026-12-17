@@ -1,0 +1,67 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../app
+patches:
+  - target:
+      kind: Deployment
+      name: keepeat-backend
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: keepeat-backend
+      spec:
+        template:
+          spec:
+            containers:
+              - name: app
+                env:
+                  - name: SPRING_PROFILES_ACTIVE
+                    value: demo
+                  - name: SPRING_DATASOURCE_URL
+                    value: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: keepeat-backend
+    patch: |-
+      - op: replace
+        path: /spec/maxReplicas
+        value: 3
+  - target:
+      kind: Ingress
+      name: keepeat-backend
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: dev-api.keep3at.cloud
+      - op: replace
+        path: /spec/rules/0/host
+        value: dev-api.keep3at.cloud
+  - target:
+      kind: Ingress
+      name: keepeat-backend-http
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: dev-api.keep3at.cloud
+  - target:
+      kind: Ingress
+      name: keepeat-backend-internal-only
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: dev-api.keep3at.cloud
+      - op: replace
+        path: /spec/rules/0/host
+        value: dev-api.keep3at.cloud
+      - op: replace
+        path: /spec/rules/0/http/paths
+        value:
+          - path: /actuator/prometheus
+            pathType: Prefix
+            backend:
+              service:
+                name: keepeat-backend
+                port:
+                  name: http

@@ -1,0 +1,26 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST}:${DB_PORT:5432}/${DB_NAME:postgres}?sslmode=require
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: 1
+
+server:
+  # Demo terminates TLS in Spring directly, so forwarded client-IP headers must not be trusted.
+  forward-headers-strategy: none
+
+app:
+  security:
+    swagger:
+      username: ${SWAGGER_USERNAME}
+      password: ${SWAGGER_PASSWORD}
+      rate-limit:
+        max-failures: ${SWAGGER_AUTH_MAX_FAILURES:5}
+        observation-window: ${SWAGGER_AUTH_OBSERVATION_WINDOW:15m}
+        block-duration: ${SWAGGER_AUTH_BLOCK_DURATION:15m}

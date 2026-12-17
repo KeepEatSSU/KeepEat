@@ -1,0 +1,26 @@
+name: Main PR source
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  main-from-dev:
+    name: main-from-dev
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source branch
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" != "dev" ] || [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            echo "main에는 이 저장소의 dev 브랜치에서 온 PR만 머지할 수 있습니다 (현재: $HEAD_REPO:$HEAD_REF)"
+            exit 1
+          fi
+          echo "dev → main PR 확인"

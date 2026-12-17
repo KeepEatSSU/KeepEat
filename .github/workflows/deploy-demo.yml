@@ -1,0 +1,201 @@
+name: Deploy Demo to Oracle
+
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - 'backend/**'
+      - 'infra/k8s/**'
+      - '.github/workflows/deploy-demo.yml'
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: '다시 배포할 이미지 태그 (예: sha-1a2b3c4). 비우면 현재 커밋을 빌드해 배포'
+        required: false
+        type: string
+
+concurrency:
+  group: deploy-demo-oracle
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_REPO: ghcr.io/keepeatssu/keepeat-backend
+  DEMO_DOMAIN: dev-api.keep3at.cloud
+
+jobs:
+  image:
+    name: Test, build image, push to GHCR
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.image_tag == '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle (with cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run tests and build bootJar (deploy gate)
+        run: ./gradlew test bootJar --no-daemon
+
+      - name: Stage image context
+        run: |
+          set -e
+          jar_file=$(find build/libs -maxdepth 1 -name '*.jar' ! -name '*-plain.jar' -print -quit)
+          test -n "$jar_file"
+          mkdir -p ../image-context
+          cp "$jar_file" ../image-context/app.jar
+          cp Dockerfile entrypoint.sh ../image-context/
+
+      - name: Resolve image tag
+        id: tag
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v7
+        with:
+          context: image-context
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE_REPO }}:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Roll out on K3s
+    needs: image
+    if: ${{ !cancelled() && (needs.image.result == 'success' || needs.image.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_TAG: ${{ inputs.image_tag || needs.image.outputs.tag }}
+      DEV_HOST: ${{ secrets.DEV_HOST }}
+      DEV_SSH_USER: ${{ secrets.DEV_SSH_USER }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check image tag and manifests
+        run: |
+          set -e
+          [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]
+          kubectl kustomize infra/k8s/dev > /dev/null
+          bash -n infra/k8s/deploy.sh
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEV_SSH_KNOWN_HOSTS }}
+        run: |
+          set -e
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host dev
+            HostName $DEV_HOST
+            User $DEV_SSH_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+
+      - name: Write env files
+        env:
+          DB_NAME: ${{ secrets.DEV_DB_NAME }}
+          DB_USER: ${{ secrets.DEV_DB_USER }}
+          DB_PASSWORD: ${{ secrets.DEV_DB_PASSWORD }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          JWT_SECRET_KEY: ${{ secrets.DEMO_JWT_SECRET_KEY }}
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          OAUTH2_REDIRECT_URI: ${{ secrets.DEMO_OAUTH2_REDIRECT_URI }}
+          SWAGGER_USERNAME: ${{ secrets.DEMO_SWAGGER_USERNAME }}
+          SWAGGER_PASSWORD: ${{ secrets.DEMO_SWAGGER_PASSWORD }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          umask 077
+          mkdir -p release
+          for name in DB_NAME DB_USER DB_PASSWORD OPENAI_API_KEY GEMINI_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET JWT_SECRET_KEY MAIL_USERNAME MAIL_PASSWORD OAUTH2_REDIRECT_URI SWAGGER_USERNAME SWAGGER_PASSWORD; do
+            value="${!name}"
+            if [ -z "$value" ] || [ "$value" != "${value//$'\n'/}" ]; then
+              echo "$name 값이 비어 있거나 여러 줄입니다"
+              exit 1
+            fi
+            printf '%s=%s\n' "$name" "$value" >> release/backend.env
+          done
+          printf 'POSTGRES_DB=%s\nPOSTGRES_USER=%s\nPOSTGRES_PASSWORD=%s\n' "$DB_NAME" "$DB_USER" "$DB_PASSWORD" > release/db.env
+          printf 'OVERLAY=dev\nROLLOUT_TIMEOUT=600s\nIMAGE_REPO=%q\nIMAGE_TAG=%q\nREGISTRY_USER=%q\nREGISTRY_TOKEN=%q\n' "$IMAGE_REPO" "$IMAGE_TAG" "$REGISTRY_USER" "$REGISTRY_TOKEN" > release/deploy.env
+
+      - name: Send manifests and env files
+        run: |
+          set -e
+          ssh dev 'install -d -m 755 keepeat-k8s && install -d -m 700 keepeat-k8s/release'
+          rsync -az --delete --exclude release infra/k8s/ dev:keepeat-k8s/
+          rsync -az release/ dev:keepeat-k8s/release/
+          rm -rf release
+
+      - name: Roll out
+        run: ssh dev keepeat-k8s/deploy.sh
+
+      - name: Verify public endpoint
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS -m 10 "https://${DEMO_DOMAIN}/actuator/health/readiness" | grep -q '"status":"UP"'; then
+              echo "Demo health check passed (attempt $i)"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Demo health check failed after 300s"
+          exit 1

@@ -36,6 +36,19 @@ out/
 ### VS Code ###
 .vscode/
 
-### Spring Boot 환경설정 ###
-application-local.yml
-application-prod.yml
+### JWT security ### 지금은 패스
+# .env
+
+### 프로젝트 문서 (비공개) ###
+docs/
+CLAUDE.local.md
+AGENTS.override.md
+.claude/
+#data.sql
+scripts/
+
+### 테스트용 Dockerfile (비공개) ###
+#Dockerfile
+
+### FCM 키 (비공개) ###
+firebase-service-key.json

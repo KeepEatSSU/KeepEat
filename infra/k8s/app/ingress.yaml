@@ -1,0 +1,118 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-https
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: deny-external
+spec:
+  ipAllowList:
+    sourceRange:
+      - 127.0.0.1/32
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keepeat-backend-internal-only
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: keepeat-deny-external@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - api.keep3at.cloud
+      secretName: keepeat-backend-tls
+  rules:
+    - host: api.keep3at.cloud
+      http:
+        paths:
+          - path: /swagger-ui
+            pathType: Prefix
+            backend:
+              service:
+                name: keepeat-backend
+                port:
+                  name: http
+          - path: /v3/api-docs
+            pathType: Prefix
+            backend:
+              service:
+                name: keepeat-backend
+                port:
+                  name: http
+          - path: /actuator/prometheus
+            pathType: Prefix
+            backend:
+              service:
+                name: keepeat-backend
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keepeat-backend
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - api.keep3at.cloud
+      secretName: keepeat-backend-tls
+  rules:
+    - host: api.keep3at.cloud
+      http:
+        paths:
+          - path: /oauth2/authorization
+            pathType: Prefix
+            backend:
+              service:
+                name: keepeat-backend-oauth
+                port:
+                  name: http
+          - path: /login/oauth2
+            pathType: Prefix
+            backend:
+              service:
+                name: keepeat-backend-oauth
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: keepeat-backend
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keepeat-backend-http
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+    traefik.ingress.kubernetes.io/router.middlewares: keepeat-redirect-https@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: api.keep3at.cloud
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: keepeat-backend
+                port:
+                  name: http

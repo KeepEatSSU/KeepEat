@@ -171,6 +171,9 @@ dev 배포(`dev` 브랜치)와 운영 배포(`main` 브랜치)는 Compose를 쓰
 
 백엔드 파트의 신규 작업은 항상 `dev` 브랜치를 기준으로 파생시키고, PR 대상도 `dev`입니다.
 
+`dev`와 `main`은 GitHub 규칙으로 직접 push가 막혀 있어 PR로만 바꿀 수 있습니다.
+`main`은 `dev`에서 온 PR만 머지할 수 있습니다(`.github/workflows/main-from-dev.yml` 검사).
+
 * 기능 브랜치 생성:
   ```bash
   git switch dev
